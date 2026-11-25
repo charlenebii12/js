@@ -109,6 +109,7 @@ const GameAudio = {
       collect: [[784, 0], [988, 0.08], [1175, 0.16]],
       hit: [[196, 0], [147, 0.12]],
       next: [[523, 0], [659, 0.12], [784, 0.24], [1047, 0.38]],
+      complete: [[523, 0], [659, 0.1], [784, 0.2], [1047, 0.32], [1319, 0.46]],
     };
     (cues[kind] || []).forEach(([frequency, delay]) =>
       this.tone(frequency, kind === "hit" ? 0.25 : 0.18, kind === "hit" ? "sawtooth" : "triangle", 0.045, delay)
@@ -156,6 +157,12 @@ const FLOWER_RANGES = {
   finalshop: [[1940, 2083]],
 };
 
+// Flower patches that sit behind the Level 2 house, outside the reachable
+// area. They stay out of the collection total.
+const UNCOLLECTIBLE_FLOWERS = {
+  floristL2: new Set(["1:416,0", "1:544,32"]),
+};
+
 const DIALOGUE = [
   ["NPC", "Welcome, young florist! I need your help."],
   ["Florist", "Hello! What can I do for you?"],
@@ -190,6 +197,57 @@ const COLLISION_LAYERS = {
 const NON_BLOCKING_TILE_RANGES = {
   floristL2: [[81, 81], [172, 210]],
   floristL3: [[81, 81], [172, 210]],
+};
+
+// Tree/rock artwork lives in decorative layers that are otherwise walkable.
+// Only the lower edge of each object is solid, so Lily can walk behind
+// canopies while empty ground and paths stay open. Exterior atlas rows 14-53
+// contain trees, rocks, mushrooms and stumps; rows 54+ are small grass and
+// flower decorations that stay walkable.
+const SOLID_OBJECT_LAYERS = {
+  floristL1: [
+    { layer: "trees", tilesets: ["Trees_animation"] },
+  ],
+  floristL2: [
+    { layer: "tree", ranges: [[239, 918]], trunk: true },
+  ],
+  floristL2a: [
+    { layer: "Tree", ranges: [[239, 918]], trunk: true },
+  ],
+  floristL3: [
+    { layer: "base", ranges: [[239, 918]], trunk: true },
+  ],
+  floristL3a: [
+    { layer: "Tile Layer 2", ranges: [[239, 918]], trunk: true },
+    { layer: "", ranges: [[239, 918]], trunk: true },
+  ],
+};
+
+// The exit each garden level should guide Lily towards once its flowers are
+// collected. Level 1 also points at the house first (see updateGuideArrow).
+const GUIDE_DESTINATIONS = {
+  floristL1: "floristL2",
+  floristL2: "floristL2a",
+  floristL2a: "floristL3",
+  floristL3: "floristL3a",
+  floristL3a: "finalshop",
+};
+
+// Fenced garden areas that Lily should be able to walk through. Their
+// decoration tiles stay visible but no longer block movement.
+const PASSABLE_AREAS = {
+  floristL2: [
+    { x: 3, y: 0, width: 8, height: 10 },
+    { x: 20, y: 0, width: 10, height: 10 },
+    { x: 24, y: 22, width: 6, height: 8 },
+  ],
+  floristL3: [{ x: 17, y: 0, width: 13, height: 8 }],
+};
+
+// Areas where blocking fence/obstacle tiles are removed outright so the
+// corridor itself is gone, not just its collision.
+const CLEARED_TILE_AREAS = {
+  floristL2: [{ x: 3, y: 0, width: 8, height: 10 }],
 };
 
 const MAP_CONFIG = {
@@ -249,6 +307,22 @@ function propertyValue(object, propertyName) {
   return property ? property.value : undefined;
 }
 
+// Shared gold arrow used by the Level 1 briefing and the in-game guide.
+function ensureGuideArrowTexture(scene) {
+  if (scene.textures.exists("guide-arrow")) return;
+  const shape = [
+    { x: 0, y: 4 }, { x: 16, y: 4 }, { x: 16, y: 0 }, { x: 28, y: 10 },
+    { x: 16, y: 20 }, { x: 16, y: 16 }, { x: 0, y: 16 },
+  ];
+  const graphics = scene.make.graphics({ add: false });
+  graphics.fillStyle(0xffd75e, 1);
+  graphics.fillPoints(shape, true);
+  graphics.lineStyle(2, 0x6b4a10, 1);
+  graphics.strokePoints(shape, true, true);
+  graphics.generateTexture("guide-arrow", 28, 20);
+  graphics.destroy();
+}
+
 class FloristMapScene extends Phaser.Scene {
   constructor(sceneKey, mapKey) {
     super(sceneKey);
@@ -300,6 +374,8 @@ class FloristMapScene extends Phaser.Scene {
     this.flowersLeft = 0;
     this.enemies = [];
     this.animals = [];
+    this.doorZones = [];
+    this.doorTransition = false;
     this.locked = false;
     this.talking = false;
     this.shopOpen = false;
@@ -321,6 +397,8 @@ class FloristMapScene extends Phaser.Scene {
     this.createEnemies(map);
     this.createAnimals(map);
     if (this.mapKey === "houseL1" || this.mapKey === "finalshop") this.createNpc(map);
+    if (this.mapKey === "floristL2") this.createHouseDoors();
+    if (GUIDE_DESTINATIONS[this.mapKey]) this.createGuideArrow();
     this.createHud(config);
     this.createInventory();
     this.pickupSound = this.cache.audio.exists("flower-pickup")
@@ -343,6 +421,113 @@ class FloristMapScene extends Phaser.Scene {
       });
       this.physics.add.collider(this.player, layer);
     });
+
+    const collidedLayers = new Set();
+    (SOLID_OBJECT_LAYERS[this.mapKey] || []).forEach((rule) => {
+      const layer = this.renderedLayers.find((item) => item.layer.name === rule.layer);
+      if (!layer) return;
+      const candidates = new Set();
+      layer.forEachTile((tile) => {
+        if (!tile || tile.index < 0) return;
+        if (rule.tilesets && !rule.tilesets.includes(tile.tileset.name)) return;
+        if (rule.ranges && !rule.ranges.some(([start, end]) => tile.index >= start && tile.index <= end)) return;
+        candidates.add(`${tile.x},${tile.y}`);
+      });
+      const solidTiles = rule.trunk ? this.trunkFootprints(candidates) : candidates;
+      solidTiles.forEach((key) => {
+        const [x, y] = key.split(",").map(Number);
+        const tile = layer.getTileAt(x, y);
+        if (tile) tile.setCollision(true);
+      });
+      if (collidedLayers.has(layer)) return;
+      collidedLayers.add(layer);
+      this.physics.add.collider(this.player, layer);
+      this.solidLayers.push(layer);
+    });
+
+    (CLEARED_TILE_AREAS[this.mapKey] || []).forEach((area) => {
+      const gate = this.renderedLayers.find((layer) => layer.layer.name === "gate");
+      if (!gate) return;
+      const removals = [];
+      gate.forEachTile((tile) => {
+        if (tile.index < 0) return;
+        if (tile.x < area.x || tile.x >= area.x + area.width) return;
+        if (tile.y < area.y || tile.y >= area.y + area.height) return;
+        // Keep collectible flowers so their pickups are still created.
+        if (this.isFlowerGid(tile.index)) return;
+        removals.push({ x: tile.x, y: tile.y });
+      });
+      removals.forEach(({ x, y }) => gate.removeTileAt(x, y));
+    });
+
+    (PASSABLE_AREAS[this.mapKey] || []).forEach((area) => {
+      this.solidLayers.forEach((layer) => {
+        layer.forEachTile((tile) => {
+          if (tile.x < area.x || tile.x >= area.x + area.width) return;
+          if (tile.y < area.y || tile.y >= area.y + area.height) return;
+          tile.setCollision(false);
+        });
+      });
+    });
+
+    // Never leave Lily standing inside a newly solid tree base.
+    const tileSize = this.renderedLayers[0].layer.tileWidth;
+    const spawn = this.findFreeSpawnTile(
+      Math.floor(this.player.x / tileSize),
+      Math.floor(this.player.y / tileSize)
+    );
+    this.player.setPosition(spawn.x * tileSize + tileSize / 2, spawn.y * tileSize + tileSize / 2);
+  }
+
+  findFreeSpawnTile(tx, ty) {
+    const blocked = (x, y) => this.solidLayers.some((layer) => {
+      const tile = layer.getTileAt(x, y);
+      return tile && tile.index >= 0 && tile.collides;
+    });
+    if (!blocked(tx, ty)) return { x: tx, y: ty };
+    const width = this.renderedLayers[0].layer.width;
+    const height = this.renderedLayers[0].layer.height;
+    const visited = new Set();
+    let largest = null;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const key = `${x},${y}`;
+        if (visited.has(key) || blocked(x, y)) continue;
+        const queue = [[x, y]];
+        const component = [];
+        visited.add(key);
+        while (queue.length) {
+          const [cx, cy] = queue.shift();
+          component.push([cx, cy]);
+          [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            const next = `${nx},${ny}`;
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height || visited.has(next) || blocked(nx, ny)) return;
+            visited.add(next);
+            queue.push([nx, ny]);
+          });
+        }
+        if (!largest || component.length > largest.length) largest = component;
+      }
+    }
+    if (!largest) return { x: tx, y: ty };
+    return largest.reduce((closest, [x, y]) => {
+      const distance = Math.abs(x - tx) + Math.abs(y - ty);
+      return distance < closest.distance ? { x, y, distance } : closest;
+    }, { x: largest[0][0], y: largest[0][1], distance: Infinity });
+  }
+
+  // Collapse each tree/rock cluster to the cells along the bottom edge of its
+  // artwork, so canopies and upper foliage do not block the paths underneath.
+  trunkFootprints(cells) {
+    const marks = new Set();
+    cells.forEach((key) => {
+      const [x, y] = key.split(",").map(Number);
+      const grounded = [-1, 0, 1].some((dx) => cells.has(`${x + dx},${y + 1}`));
+      if (!grounded) marks.add(key);
+    });
+    return marks;
   }
 
   isFlowerGid(gid) {
@@ -389,6 +574,7 @@ class FloristMapScene extends Phaser.Scene {
   }
 
   createExitZones(exits) {
+    this.exitZones = [];
     exits.forEach((exit) => {
       const zone = this.add.zone(
         exit.x + exit.width / 2,
@@ -397,6 +583,7 @@ class FloristMapScene extends Phaser.Scene {
         exit.height
       );
       zone.setData("exit", exit);
+      this.exitZones.push({ x: zone.x, y: zone.y, exit });
       this.physics.add.existing(zone, true);
       this.physics.add.overlap(this.player, zone, () => {
         this.activeExit = exit;
@@ -435,6 +622,117 @@ class FloristMapScene extends Phaser.Scene {
       ending: "FLORIST",
     };
     return names[destination] || "EXIT";
+  }
+
+  createGuideArrow() {
+    ensureGuideArrowTexture(this);
+    this.guideArrow = this.add.image(this.player.x, this.player.y - 46, "guide-arrow")
+      .setDepth(140)
+      .setAlpha(0.95);
+    this.tweens.add({
+      targets: this.guideArrow,
+      scale: 1.18,
+      duration: 650,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
+    this.tweens.add({
+      targets: this.guideArrow,
+      alpha: 0.55,
+      duration: 650,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
+  }
+
+  // Point Lily towards the next thing to do: nearest flower, then the house,
+  // then the Level 2 exit.
+  updateGuideArrow() {
+    if (!this.guideArrow) return;
+    let target = null;
+    let nearest = Infinity;
+    this.flowerPickups.forEach((flower) => {
+      if (!flower.active) return;
+      const x = flower.x + flower.displayWidth / 2;
+      const y = flower.y + flower.displayHeight / 2;
+      const distance = Phaser.Math.Distance.Between(this.player.x, this.player.y, x, y);
+      if (distance >= nearest) return;
+      nearest = distance;
+      target = { x, y };
+    });
+    if (!target && this.mapKey === "floristL1" && !GameState.visitedHouse) {
+      target = this.exitZones.find((zone) =>
+        propertyValue(zone.exit, "destination") === "houseL1"
+      ) || null;
+    }
+    if (!target) {
+      target = this.exitZones.find((zone) =>
+        propertyValue(zone.exit, "destination") === GUIDE_DESTINATIONS[this.mapKey]
+      ) || null;
+    }
+    if (!target) {
+      this.guideArrow.setVisible(false);
+      return;
+    }
+    this.guideArrow.setVisible(true);
+    this.guideArrow.setPosition(this.player.x, this.player.y - 46);
+    this.guideArrow.setRotation(
+      Phaser.Math.Angle.Between(this.guideArrow.x, this.guideArrow.y, target.x, target.y)
+    );
+  }
+
+  // A front door and a back door let Lily pass through the Level 2 house into
+  // the garden behind it.
+  createHouseDoors() {
+    const doors = [
+      {
+        x: 544, y: 256, width: 64, height: 32,
+        label: "Enter the house", title: "HOUSE",
+        targetX: 720, targetY: 176,
+      },
+      {
+        x: 640, y: 160, width: 64, height: 32,
+        label: "Leave from the back", title: "BACK",
+        targetX: 592, targetY: 304,
+      },
+    ];
+    this.doorZones = doors;
+    doors.forEach((door) => {
+      this.add.rectangle(
+        door.x + door.width / 2,
+        door.y + door.height / 2,
+        door.width,
+        door.height,
+        0xf8d865,
+        0.16
+      ).setStrokeStyle(2, 0xffe99b, 0.7).setDepth(90);
+      this.add.text(door.x + door.width / 2, door.y - 12, `${door.title}\n[E]`, {
+        fontFamily: "Arial",
+        fontSize: "12px",
+        color: "#ffffff",
+        backgroundColor: "#263238",
+        padding: { x: 4, y: 2 },
+        align: "center",
+      }).setOrigin(0.5).setDepth(91);
+    });
+  }
+
+  enterDoor(door) {
+    if (this.doorTransition) return;
+    this.doorTransition = true;
+    this.activeDoor = null;
+    this.player.body.setVelocity(0, 0);
+    this.cameras.main.fadeOut(220, 0, 0, 0);
+    this.time.delayedCall(240, () => {
+      this.player.setPosition(door.targetX, door.targetY);
+      this.cameras.main.centerOn(door.targetX, door.targetY);
+      this.cameras.main.fadeIn(260, 0, 0, 0);
+      this.time.delayedCall(300, () => {
+        this.doorTransition = false;
+      });
+    });
   }
 
   createHud(config) {
@@ -483,6 +781,10 @@ class FloristMapScene extends Phaser.Scene {
     this.scoreValue = text(14, -83, "0", { ...valueStyle, fontSize: "21px" });
     this.livesValue = text(112, -83, "3", { ...valueStyle, fontSize: "21px" });
     text(14, -44, "FLOWERS", labelStyle);
+    if (this.flowerPickups && this.flowerPickups.length && this.textures.exists("collect-sparkle")) {
+      const icon = this.add.image(74, -40, "collect-sparkle").setScale(0.6);
+      this.statsPanel.add(icon);
+    }
     this.stats = text(panelWidth - 14, -46, "0 / 0", {
       ...valueStyle, fontSize: "14px",
     }).setOrigin(1, 0);
@@ -550,6 +852,7 @@ class FloristMapScene extends Phaser.Scene {
   createFlowers() {
     this.flowersTotal = 0;
     this.flowersLeft = 0;
+    this.flowersCelebrated = false;
     this.flowerPickups = [];
     const pixels = new Map();
     const plants = [];
@@ -582,18 +885,22 @@ class FloristMapScene extends Phaser.Scene {
       });
     });
     const saved = collectedFlowers(this.mapKey);
+    const excluded = UNCOLLECTIBLE_FLOWERS[this.mapKey];
+    let excludedCount = 0;
     plants.forEach((plant) => {
       const left = Math.min(...plant.map((cell) => cell.tile.pixelX));
       const top = Math.min(...plant.map((cell) => cell.tile.pixelY));
       const right = Math.max(...plant.map((cell) => cell.tile.pixelX + cell.width));
       const bottom = Math.max(...plant.map((cell) => cell.tile.pixelY + cell.height));
       const id = `${plant[0].layerIndex}:${left},${top}`;
+      const skip = excluded && excluded.has(id);
+      if (skip) excludedCount += 1;
       const representative = plant.reduce((lowest, cell) =>
         cell.tile.index < lowest.tile.index ? cell : lowest
       , plant[0]);
       const flowerType = `${representative.tile.tileset.name}:${representative.tile.index - representative.tile.tileset.firstgid}`;
       const textureKey = `flower:${this.mapKey}:${id}`;
-      if (!saved.has(id) && !this.textures.exists(textureKey)) {
+      if (!saved.has(id) && !skip && !this.textures.exists(textureKey)) {
         const texture = this.textures.createCanvas(textureKey, right - left, bottom - top);
         plant.forEach((cell) => {
           texture.context.drawImage(cell.canvas, cell.tile.pixelX - left, cell.tile.pixelY - top);
@@ -602,7 +909,7 @@ class FloristMapScene extends Phaser.Scene {
       }
       // Replace the original map art with one independent physical flower.
       plant.forEach((cell) => cell.layer.removeTileAt(cell.tile.x, cell.tile.y));
-      if (saved.has(id)) return;
+      if (saved.has(id) || skip) return;
       const flower = this.physics.add.staticImage(left, top, textureKey)
         .setOrigin(0).setScale(0.72);
       flower.setDepth(plant[0].layer.depth).refreshBody();
@@ -610,12 +917,58 @@ class FloristMapScene extends Phaser.Scene {
       flower.setData("flowerType", flowerType);
       this.flowerPickups.push(flower);
     });
-    this.flowersTotal = plants.length;
+    this.createFlowerSparkles();
+    this.flowersTotal = plants.length - excludedCount;
     this.flowersLeft = this.flowerPickups.length;
     if (this.flowersLeft) {
       this.physics.add.overlap(this.player, this.flowerPickups, this.collectFlower, null, this);
     }
     this.refreshStats();
+  }
+
+  // Golden sparkles mark the flowers that are part of the collection.
+  createFlowerSparkles() {
+    if (!this.flowerPickups.length) return;
+    if (!this.textures.exists("collect-sparkle")) {
+      const star = this.make.graphics({ add: false });
+      star.fillStyle(0xffd75e, 1);
+      star.fillPoints([
+        new Phaser.Geom.Point(7, 0), new Phaser.Geom.Point(9, 5),
+        new Phaser.Geom.Point(14, 7), new Phaser.Geom.Point(9, 9),
+        new Phaser.Geom.Point(7, 14), new Phaser.Geom.Point(5, 9),
+        new Phaser.Geom.Point(0, 7), new Phaser.Geom.Point(5, 5),
+      ], true);
+      star.fillStyle(0xffffff, 1);
+      star.fillCircle(7, 7, 2);
+      star.generateTexture("collect-sparkle", 14, 14);
+      star.destroy();
+    }
+    this.flowerMarkers = this.add.container(0, 0).setDepth(80);
+    this.flowerPickups.forEach((flower) => {
+      const marker = this.add.image(
+        flower.x + flower.displayWidth / 2,
+        flower.y - 4,
+        "collect-sparkle"
+      ).setOrigin(0.5, 1);
+      this.flowerMarkers.add(marker);
+      flower.setData("marker", marker);
+    });
+    this.tweens.add({
+      targets: this.flowerMarkers,
+      y: -3,
+      duration: 900,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
+    this.tweens.add({
+      targets: this.flowerMarkers,
+      alpha: 0.65,
+      duration: 700,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
   }
 
   openWalkableSpots(map) {
@@ -698,6 +1051,8 @@ class FloristMapScene extends Phaser.Scene {
     const type = flower.getData("flowerType");
     GameState.inventory[type] = (GameState.inventory[type] || 0) + 1;
     if (!GameState.flowerImages[type]) GameState.flowerImages[type] = flower.texture.key;
+    const marker = flower.getData("marker");
+    if (marker) marker.destroy();
     flower.destroy();
     this.flowersLeft -= 1;
     GameState.score += 10;
@@ -709,7 +1064,74 @@ class FloristMapScene extends Phaser.Scene {
     }
     this.refreshInventory();
     this.refreshStats();
-    if (this.flowersLeft === 0) this.prompt.setText("All flowers collected. The next exit is unlocked.");
+    if (this.flowersLeft === 0) {
+      this.prompt.setText("All flowers collected. The next exit is unlocked.");
+      this.celebrateFlowers();
+    }
+  }
+
+  celebrateFlowers() {
+    if (this.flowersCelebrated) return;
+    this.flowersCelebrated = true;
+    GameAudio.cue("complete");
+    const width = this.scale.width;
+    const height = this.scale.height;
+
+    const banner = this.add.container(width / 2, height / 2 - 20).setDepth(420);
+    const glow = this.add.graphics();
+    glow.fillStyle(0x10231b, 0.94);
+    glow.fillRoundedRect(-232, -64, 464, 128, 16);
+    glow.lineStyle(4, 0xf8d865, 1);
+    glow.strokeRoundedRect(-232, -64, 464, 128, 16);
+    glow.lineStyle(2, 0xffffff, 0.35);
+    glow.strokeRoundedRect(-222, -54, 444, 108, 12);
+    banner.add(glow);
+    banner.add(this.add.text(0, -28, "ALL FLOWERS COLLECTED!", {
+      fontFamily: "Arial Black, Arial", fontSize: "23px", fontStyle: "bold", color: "#ffe99b",
+    }).setOrigin(0.5));
+    banner.add(this.add.text(0, 20, "The next exit is unlocked.", {
+      fontFamily: "Arial", fontSize: "17px", color: "#e8f3df",
+    }).setOrigin(0.5));
+    banner.setScale(0.5).setAlpha(0);
+    this.cameras.main.ignore(banner);
+    this.tweens.add({ targets: banner, scale: 1, alpha: 1, duration: 480, ease: "Back.easeOut" });
+    this.tweens.add({
+      targets: banner, y: height / 2 - 28, duration: 1600, delay: 600,
+      yoyo: true, repeat: -1, ease: "Sine.easeInOut",
+    });
+    this.time.delayedCall(3400, () => {
+      this.tweens.add({
+        targets: banner, alpha: 0, y: height / 2 - 74, duration: 500,
+        onComplete: () => banner.destroy(),
+      });
+    });
+
+    const petals = this.add.container(0, 0).setDepth(410);
+    this.cameras.main.ignore(petals);
+    const colors = [0xffc9e0, 0xffe36a, 0x9fd8ff, 0xc9a1ff, 0xffffff, 0xff9f80];
+    for (let index = 0; index < 36; index += 1) {
+      const petal = this.add.rectangle(
+        Phaser.Math.Between(10, width - 10),
+        Phaser.Math.Between(-90, -10),
+        Phaser.Math.Between(5, 10),
+        Phaser.Math.Between(9, 16),
+        colors[index % colors.length],
+        0.95
+      ).setAngle(Phaser.Math.Between(0, 180));
+      petals.add(petal);
+      this.tweens.add({
+        targets: petal,
+        x: petal.x + Phaser.Math.Between(-70, 70),
+        y: height + 40,
+        angle: petal.angle + Phaser.Math.Between(180, 540),
+        alpha: { from: 0.95, to: 0 },
+        duration: Phaser.Math.Between(1700, 3000),
+        delay: Phaser.Math.Between(0, 700),
+        ease: "Sine.easeIn",
+        onComplete: () => petal.destroy(),
+      });
+    }
+    this.time.delayedCall(3600, () => petals.destroy());
   }
 
   hitEnemy(player, enemy) {
@@ -898,6 +1320,9 @@ class FloristMapScene extends Phaser.Scene {
     this.dialogueBody = this.add.text(50, 486, "", {
       fontFamily: "Arial", fontSize: "18px", color: "#ffffff", wordWrap: { width: 540 },
     }).setScrollFactor(0).setDepth(301).setVisible(false);
+    this.dialogueHint = this.add.text(596, 543, "Press E to continue", {
+      fontFamily: "Arial", fontSize: "12px", color: "#c6dfa0",
+    }).setOrigin(1, 1).setScrollFactor(0).setDepth(301).setVisible(false);
     this.shopPanel = this.add.rectangle(320, 320, 500, 240, 0x1b2430, 0.97)
       .setStrokeStyle(3, 0xffe27a).setScrollFactor(0).setDepth(300).setVisible(false);
     this.shopText = this.add.text(320, 320, "", {
@@ -918,6 +1343,7 @@ class FloristMapScene extends Phaser.Scene {
     const [name, text] = this.currentDialogue[this.lineIndex];
     this.dialogueName.setText(name).setVisible(true);
     this.dialogueBody.setText(text).setVisible(true);
+    this.dialogueHint.setVisible(true);
     this.dialoguePanel.setVisible(true);
   }
 
@@ -932,6 +1358,7 @@ class FloristMapScene extends Phaser.Scene {
     this.dialoguePanel.setVisible(false);
     this.dialogueName.setVisible(false);
     this.dialogueBody.setVisible(false);
+    this.dialogueHint.setVisible(false);
     if (this.mapKey === "finalshop") {
       GameAudio.music("ending");
       this.scene.start("ending");
@@ -965,6 +1392,10 @@ class FloristMapScene extends Phaser.Scene {
   update() {
     if (this.locked) {
       this.player.setVelocity(0, 0);
+      return;
+    }
+    if (this.doorTransition) {
+      this.player.body.setVelocity(0, 0);
       return;
     }
     if (this.talking) {
@@ -1072,6 +1503,8 @@ class FloristMapScene extends Phaser.Scene {
       animal.anims.play(`${animal.texture.key}-walk-${direction > 0 ? "right" : "left"}`, true);
     });
 
+    this.updateGuideArrow();
+
     // Overlap callbacks run during the physics step; query zones as a reliable
     // fallback after movement to keep the prompt responsive.
     const exits = this.children.list
@@ -1084,11 +1517,23 @@ class FloristMapScene extends Phaser.Scene {
         this.player.y
       )
     ) || null;
+    this.activeDoor = this.doorZones.find((door) =>
+      Phaser.Geom.Rectangle.Contains(
+        new Phaser.Geom.Rectangle(door.x, door.y, door.width, door.height),
+        this.player.x,
+        this.player.y
+      )
+    ) || null;
 
     if (this.activeExit) {
       this.prompt.setText(`[E] ${propertyValue(this.activeExit, "label")}     R: Flower Bag`);
       if (Phaser.Input.Keyboard.JustDown(this.interactKey)) {
         this.leaveMap(propertyValue(this.activeExit, "destination"));
+      }
+    } else if (this.activeDoor) {
+      this.prompt.setText(`[E] ${this.activeDoor.label}     R: Flower Bag`);
+      if (Phaser.Input.Keyboard.JustDown(this.interactKey)) {
+        this.enterDoor(this.activeDoor);
       }
     } else {
       this.prompt.setText("Move: Arrow keys / WASD     R: Flower Bag");

@@ -110,14 +110,31 @@ class LevelIntroScene extends Phaser.Scene {
     const level = this.levelData.level || 1;
     this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     this.didContinue = false;
+    this.canContinue = false;
     const screenshotKey = `ui-level-${level}`;
     if (this.textures.exists(screenshotKey)) {
       this.add.image(320, 320, screenshotKey).setDisplaySize(640, 640);
-      this.add.text(320, 612, "Press SPACE to continue", {
-        fontFamily: "Arial", fontSize: "16px", fontStyle: "bold", color: "#ffffff",
-        backgroundColor: "#263b30", padding: { x: 8, y: 5 },
-      }).setOrigin(0.5);
-      this.input.once("pointerdown", () => this.continueToMap());
+      // Let the level artwork sit on screen for a moment before the briefing.
+      this.time.delayedCall(3000, () => {
+        if (level === 1) {
+          this.showBriefing("LEVEL 1 — FLORIST STREET", [
+            "Collect all the small flowers.",
+            "Enter the house and talk to the NPC.",
+          ], true);
+        } else if (level === 2) {
+          this.showBriefing("LEVEL 2 — GARDEN PATH", [
+            "Collect all the shining small flowers.",
+            "Avoid the enemies.",
+          ], false);
+        } else {
+          this.add.text(320, 612, "Press SPACE to continue", {
+            fontFamily: "Arial", fontSize: "16px", fontStyle: "bold", color: "#ffffff",
+            backgroundColor: "#263b30", padding: { x: 8, y: 5 },
+          }).setOrigin(0.5);
+        }
+        this.canContinue = true;
+        this.input.once("pointerdown", () => this.continueToMap());
+      });
       return;
     }
     const hues = [0xcaf5f5, 0xffc9c7, 0xffed8a, 0xb9dcff];
@@ -127,6 +144,17 @@ class LevelIntroScene extends Phaser.Scene {
     bg.fillStyle(0x4e9650, 1); bg.fillRect(0, 564, 640, 76);
     bg.fillStyle(0x316d43, 1); bg.fillRect(0, 610, 640, 30);
     bg.fillStyle(0x86b55c, 1); bg.fillRoundedRect(180, 50, 280, 76, 6);
+    if (level === 4) {
+      this.time.delayedCall(3000, () => {
+        this.showBriefing("LEVEL 4 — THE FINAL FLOWER SHOP", [
+          "Collect all the shining small flowers.",
+          "Talk to the NPC after collecting all the flowers.",
+        ], false);
+        this.canContinue = true;
+        this.input.once("pointerdown", () => this.continueToMap());
+      });
+      return;
+    }
     this.add.text(320, 88, `LEVEL ${level}`, { fontFamily: "Arial Black, Arial", fontSize: "52px", fontStyle: "bold", color: "#29384d" }).setOrigin(0.5);
     const card = this.add.graphics();
     card.fillStyle(0xffffff, 0.96); card.fillRoundedRect(64, 180, 512, 285, 12);
@@ -140,15 +168,56 @@ class LevelIntroScene extends Phaser.Scene {
     this.add.text(320, 326, objective, { fontFamily: "Arial", fontSize: "19px", color: "#24372b", align: "center", lineSpacing: 8 }).setOrigin(0.5);
     this.add.text(320, 520, "✿     ✿     ✿     ✿", { fontFamily: "Arial", fontSize: "30px", color: "#ed9e4c" }).setOrigin(0.5);
     this.add.text(320, 590, "Press SPACE or click to continue", { fontFamily: "Arial", fontSize: "17px", fontStyle: "bold", color: "#ffffff" }).setOrigin(0.5);
+    this.canContinue = true;
     this.input.once("pointerdown", () => this.continueToMap());
   }
 
+  showBriefing(title, lines, showArrow) {
+    if (showArrow) ensureGuideArrowTexture(this);
+    const dim = this.add.graphics();
+    dim.fillStyle(0x08120e, 0.62);
+    dim.fillRect(0, 0, 640, 640);
+
+    const cardHeight = showArrow ? 320 : 230;
+    const cardY = showArrow ? 168 : 215;
+    const card = this.add.graphics();
+    card.fillStyle(0x10231b, 0.97);
+    card.fillRoundedRect(62, cardY, 516, cardHeight, 18);
+    card.lineStyle(4, 0xf8d865, 1);
+    card.strokeRoundedRect(62, cardY, 516, cardHeight, 18);
+    card.lineStyle(2, 0xffffff, 0.3);
+    card.strokeRoundedRect(72, cardY + 10, 496, cardHeight - 20, 14);
+
+    this.add.text(320, cardY + 40, title, {
+      fontFamily: "Arial Black, Arial", fontSize: "24px", fontStyle: "bold", color: "#ffe99b",
+    }).setOrigin(0.5);
+    lines.forEach((line, index) => {
+      this.add.text(92, cardY + 84 + index * 38, `•  ${line}`, {
+        fontFamily: "Arial", fontSize: "19px", color: "#ffffff",
+      });
+    });
+
+    if (showArrow) {
+      const arrow = this.add.image(320, cardY + 198, "guide-arrow").setScale(1.5);
+      this.tweens.add({
+        targets: arrow, x: 338, duration: 620, yoyo: true, repeat: -1, ease: "Sine.easeInOut",
+      });
+      this.add.text(320, cardY + 236, "Follow the arrow in the garden", {
+        fontFamily: "Arial", fontSize: "14px", color: "#dce6d7",
+      }).setOrigin(0.5);
+    }
+    this.add.text(320, cardY + cardHeight - 38, "Press SPACE or click to start", {
+      fontFamily: "Arial", fontSize: "16px", fontStyle: "bold", color: "#ffffff",
+      backgroundColor: "#263b30", padding: { x: 8, y: 5 },
+    }).setOrigin(0.5);
+  }
+
   update() {
-    if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) this.continueToMap();
+    if (this.canContinue && Phaser.Input.Keyboard.JustDown(this.spaceKey)) this.continueToMap();
   }
 
   continueToMap() {
-    if (this.didContinue) return;
+    if (!this.canContinue || this.didContinue) return;
     this.didContinue = true;
     this.scene.start(this.levelData.destination, { from: this.levelData.from });
   }
