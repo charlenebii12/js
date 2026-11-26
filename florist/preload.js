@@ -38,6 +38,7 @@ class BootScene extends Phaser.Scene {
   }
 
   create() {
+    const uiVersion = "20261126b";
     const optionalUi = [
       ["ui-story", "story.png"],
       ["ui-title", "title.png"],
@@ -45,11 +46,13 @@ class BootScene extends Phaser.Scene {
       ["ui-level-1", "level-1.png"],
       ["ui-level-2", "level-2.png"],
       ["ui-level-3", "level-3.png"],
+      ["ui-level-4", "level-4.png"],
       ["ui-level-4-complete", "level-4-complete.png"],
       ["ui-voucher", "voucher.jpg"],
+      ["ui-qr", "qr-lily50.png"],
     ];
     Promise.all(optionalUi.map(async ([key, file]) => {
-      const path = `assets/ui/${file}`;
+      const path = `assets/ui/${file}?v=${uiVersion}`;
       try {
         const response = await fetch(path, { method: "HEAD", cache: "no-store" });
         return response.ok ? [key, path] : null;

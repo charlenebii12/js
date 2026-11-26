@@ -25,10 +25,7 @@ EXITS = {
     "houseL1": [("floristL1", "Return outside", 288, 544, 96, 64)],
     "floristL2": [("floristL2a", "Explore the Level 2 garden", 832, 832, 96, 96)],
     "floristL2a": [("floristL3", "Continue to Level 3", 832, 832, 96, 96)],
-    "floristL3": [
-        ("finalshop", "Enter the shop", 320, 288, 64, 48),
-        ("floristL3a", "Enter the Level 3 garden", 832, 832, 96, 96),
-    ],
+    "floristL3": [("floristL3a", "Enter the Level 3 garden", 832, 832, 96, 96)],
     "floristL3a": [("finalshop", "Open the finished flower shop", 832, 832, 96, 96)],
     "finalshop": [("ending", "Talk to the florist", 288, 288, 96, 96)],
 }

@@ -157,10 +157,10 @@ const FLOWER_RANGES = {
   finalshop: [[1940, 2083]],
 };
 
-// Flower patches that sit behind the Level 2 house, outside the reachable
-// area. They stay out of the collection total.
+// A few flower patches (behind the house and along the far-right edge) are
+// outside the intended collection, so they stay out of the total.
 const UNCOLLECTIBLE_FLOWERS = {
-  floristL2: new Set(["1:416,0", "1:544,32"]),
+  floristL2: new Set(["1:416,0", "1:544,32", "2:928,864", "2:928,896"]),
 };
 
 const DIALOGUE = [
@@ -1065,7 +1065,9 @@ class FloristMapScene extends Phaser.Scene {
     this.refreshInventory();
     this.refreshStats();
     if (this.flowersLeft === 0) {
-      this.prompt.setText("All flowers collected. The next exit is unlocked.");
+      this.prompt.setText(this.mapKey === "floristL2"
+        ? "Flower collection done. Please enter the L2 Garden."
+        : "All flowers collected. The next exit is unlocked.");
       this.celebrateFlowers();
     }
   }
@@ -1076,6 +1078,7 @@ class FloristMapScene extends Phaser.Scene {
     GameAudio.cue("complete");
     const width = this.scale.width;
     const height = this.scale.height;
+    const isL2 = this.mapKey === "floristL2";
 
     const banner = this.add.container(width / 2, height / 2 - 20).setDepth(420);
     const glow = this.add.graphics();
@@ -1086,10 +1089,10 @@ class FloristMapScene extends Phaser.Scene {
     glow.lineStyle(2, 0xffffff, 0.35);
     glow.strokeRoundedRect(-222, -54, 444, 108, 12);
     banner.add(glow);
-    banner.add(this.add.text(0, -28, "ALL FLOWERS COLLECTED!", {
+    banner.add(this.add.text(0, -28, isL2 ? "FLOWER COLLECTION DONE!" : "ALL FLOWERS COLLECTED!", {
       fontFamily: "Arial Black, Arial", fontSize: "23px", fontStyle: "bold", color: "#ffe99b",
     }).setOrigin(0.5));
-    banner.add(this.add.text(0, 20, "The next exit is unlocked.", {
+    banner.add(this.add.text(0, 20, isL2 ? "Please enter the L2 Garden." : "The next exit is unlocked.", {
       fontFamily: "Arial", fontSize: "17px", color: "#e8f3df",
     }).setOrigin(0.5));
     banner.setScale(0.5).setAlpha(0);

@@ -2758,31 +2758,8 @@
           "y": 96
         },
         {
-          "height": 48,
-          "id": 2,
-          "name": "exit",
-          "properties": [
-            {
-              "name": "destination",
-              "type": "string",
-              "value": "finalshop"
-            },
-            {
-              "name": "label",
-              "type": "string",
-              "value": "Enter the shop"
-            }
-          ],
-          "rotation": 0,
-          "type": "",
-          "visible": true,
-          "width": 64,
-          "x": 320,
-          "y": 288
-        },
-        {
           "height": 96,
-          "id": 3,
+          "id": 2,
           "name": "exit",
           "properties": [
             {
@@ -2812,7 +2789,7 @@
     }
   ],
   "nextlayerid": 5,
-  "nextobjectid": 4,
+  "nextobjectid": 3,
   "orientation": "orthogonal",
   "renderorder": "right-down",
   "tileheight": 32,

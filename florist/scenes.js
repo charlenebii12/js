@@ -109,6 +109,7 @@ class LevelIntroScene extends Phaser.Scene {
   create() {
     const level = this.levelData.level || 1;
     this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+    this.interactKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
     this.didContinue = false;
     this.canContinue = false;
     const screenshotKey = `ui-level-${level}`;
@@ -126,8 +127,13 @@ class LevelIntroScene extends Phaser.Scene {
             "Collect all the shining small flowers.",
             "Avoid the enemies.",
           ], false);
+        } else if (level === 4) {
+          this.showBriefing("LEVEL 4 — THE FINAL FLOWER SHOP", [
+            "Collect all the shining small flowers.",
+            "Talk to the NPC after collecting all the flowers.",
+          ], false);
         } else {
-          this.add.text(320, 612, "Press SPACE to continue", {
+          this.add.text(320, 612, "Press SPACE, E or click to continue", {
             fontFamily: "Arial", fontSize: "16px", fontStyle: "bold", color: "#ffffff",
             backgroundColor: "#263b30", padding: { x: 8, y: 5 },
           }).setOrigin(0.5);
@@ -167,7 +173,7 @@ class LevelIntroScene extends Phaser.Scene {
       : "Collect all flowers in the garden.\n\nAvoid the rabbits and garden obstacles.\nUse R to check your flower bag.\nReach the exit when your collection is complete.";
     this.add.text(320, 326, objective, { fontFamily: "Arial", fontSize: "19px", color: "#24372b", align: "center", lineSpacing: 8 }).setOrigin(0.5);
     this.add.text(320, 520, "✿     ✿     ✿     ✿", { fontFamily: "Arial", fontSize: "30px", color: "#ed9e4c" }).setOrigin(0.5);
-    this.add.text(320, 590, "Press SPACE or click to continue", { fontFamily: "Arial", fontSize: "17px", fontStyle: "bold", color: "#ffffff" }).setOrigin(0.5);
+    this.add.text(320, 590, "Press SPACE, E or click to continue", { fontFamily: "Arial", fontSize: "17px", fontStyle: "bold", color: "#ffffff" }).setOrigin(0.5);
     this.canContinue = true;
     this.input.once("pointerdown", () => this.continueToMap());
   }
@@ -206,14 +212,15 @@ class LevelIntroScene extends Phaser.Scene {
         fontFamily: "Arial", fontSize: "14px", color: "#dce6d7",
       }).setOrigin(0.5);
     }
-    this.add.text(320, cardY + cardHeight - 38, "Press SPACE or click to start", {
+    this.add.text(320, cardY + cardHeight - 38, "Press SPACE, E or click to start", {
       fontFamily: "Arial", fontSize: "16px", fontStyle: "bold", color: "#ffffff",
       backgroundColor: "#263b30", padding: { x: 8, y: 5 },
     }).setOrigin(0.5);
   }
 
   update() {
-    if (this.canContinue && Phaser.Input.Keyboard.JustDown(this.spaceKey)) this.continueToMap();
+    if (this.canContinue && (Phaser.Input.Keyboard.JustDown(this.spaceKey) ||
+        Phaser.Input.Keyboard.JustDown(this.interactKey))) this.continueToMap();
   }
 
   continueToMap() {
@@ -327,5 +334,35 @@ class EndingScene extends Phaser.Scene {
       backgroundColor: "#263b30", padding: { x: 8, y: 5 },
     }).setOrigin(0.5).setDepth(502).setAlpha(0);
     this.tweens.add({ targets: prompt, alpha: 1, duration: 300, delay: 380 });
+
+    const qrPanel = this.add.container(320, 548).setDepth(502).setAlpha(0).setScale(0.75);
+    const qrBg = this.add.graphics();
+    qrBg.fillStyle(0xfff8e6, 0.98);
+    qrBg.fillRoundedRect(-190, -48, 380, 96, 12);
+    qrBg.lineStyle(3, 0xb03a2e, 1);
+    qrBg.strokeRoundedRect(-190, -48, 380, 96, 12);
+    qrBg.lineStyle(1, 0xd6a95a, 0.9);
+    qrBg.strokeRoundedRect(-184, -42, 368, 84, 9);
+    qrPanel.add(qrBg);
+    if (this.textures.exists("ui-qr")) {
+      qrPanel.add(this.add.image(-141, 0, "ui-qr").setDisplaySize(84, 84));
+    }
+    qrPanel.add(this.add.text(-86, -33, "SCAN FOR VOUCHER", {
+      fontFamily: "Arial", fontSize: "11px", fontStyle: "bold", color: "#8a5a2b",
+    }));
+    qrPanel.add(this.add.text(-86, -17, "Discount code:", {
+      fontFamily: "Arial", fontSize: "13px", color: "#4a2d14",
+    }));
+    qrPanel.add(this.add.text(-86, 0, "Lily50", {
+      fontFamily: "Arial Black, Arial", fontSize: "24px", fontStyle: "bold", color: "#b03a2e",
+    }));
+    this.tweens.add({
+      targets: qrPanel,
+      alpha: 1,
+      scale: 1,
+      duration: 380,
+      delay: 2000,
+      ease: "Back.easeOut",
+    });
   }
 }
